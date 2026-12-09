@@ -29,7 +29,7 @@ class ShapefileWriter {
     required List<ChampDbf> champs,
     required List<Entite> entites,
     required String prjWkt,
-  }) async {
+  }) {
     final contenus = entites.map((e) => _contenu(typeShape, e)).toList();
 
     // Emprise globale

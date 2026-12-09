@@ -2,6 +2,7 @@
 # Génère android/ et ios/ (et web/) puis ajoute les permissions de localisation.
 set -euo pipefail
 flutter create . --org ma.bornage --project-name bornage_app --platforms android,ios,web >/dev/null
+rm -f test/widget_test.dart   # test généré par défaut, inutile
 
 MANIFEST=android/app/src/main/AndroidManifest.xml
 if ! grep -q ACCESS_FINE_LOCATION "$MANIFEST"; then
