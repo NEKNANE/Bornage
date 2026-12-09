@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Bornage terrain</title>
+<meta name="claude:search" content="Aperçu web d'une application mobile de bornage : on pose les bornes d'un terrain sur un plan quadrillé en coordonnées Lambert, on saisit les informations de la réquisition, on voit la superficie et on exporte en .dat ou Shapefile. Interface d'outil de terrain, plein écran, pensée pour le téléphone.">
+<link rel="stylesheet" href="leaflet.css">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#123d2c">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600;700&family=IBM+Plex+Mono:wght@500&display=swap">
+<style>
+/* VOICE: outil de terrain, net, lisible au soleil, sans décor.
+   IDEA: le plan de bornage sur calque quadrillé, bornes rouges numérotées.
+   PICTURE: la carte plein écran est l'image ; la parcelle jaune se dessine au doigt.
+   COLOUR and TYPE: blanc calque + quadrillage cyan, bornes rouge vif, parcelle jaune, barre vert profond ; IBM Plex Sans, chiffres en Plex Mono.
+   LAYOUT: barre du haut, carte, boutons à droite, fiche de résultats en bas ; liste et formulaire en feuilles plein écran. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0f1714);--ink:light-dark(#14201b,#e8efe9);--mut:light-dark(#5b6b63,#9fb0a7);--bar:#123d2c;--acc:#e03a1e;--yel:#f2c230;--line:light-dark(#d9e2dd,#24332c);--card:light-dark(#ffffff,#16211c);--grid:light-dark(rgba(0,150,190,.22),rgba(80,200,230,.18));--grid2:light-dark(rgba(0,150,190,.5),rgba(80,200,230,.42))}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "IBM Plex Sans",system-ui,sans-serif;overflow:hidden}
+.num{font-family:"IBM Plex Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums;white-space:nowrap}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--yel);outline-offset:2px}
+#app{position:fixed;inset:0;display:grid;grid-template-rows:auto 1fr}
+.top{background:var(--bar);color:#fff;display:flex;align-items:center;gap:4px;padding:calc(env(safe-area-inset-top) + 6px) max(8px,env(safe-area-inset-right)) 6px max(8px,env(safe-area-inset-left))}
+.top h1{flex:1;font-size:18px;margin:0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ib{width:44px;height:44px;border:0;background:transparent;color:inherit;border-radius:10px;display:grid;place-items:center}
+.ib:hover{background:rgba(255,255,255,.1)}
+.ib svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#map{position:relative;background:var(--bg)}
+.note{position:absolute;z-index:500;left:auto;right:72px;top:8px;background:rgba(18,61,44,.92);color:#fff;font-size:13px;padding:6px 10px;border-radius:8px}
+.note b{color:var(--yel)}
+.cross{position:absolute;z-index:450;left:50%;top:50%;width:40px;height:40px;margin:-20px 0 0 -20px;pointer-events:none}
+.cross:before,.cross:after{content:"";position:absolute;background:#fff;box-shadow:0 0 0 1px var(--acc)}
+.cross:before{left:19px;top:0;width:2px;height:40px}.cross:after{top:19px;left:0;height:2px;width:40px}
+.side{position:absolute;z-index:500;right:max(8px,env(safe-area-inset-right));top:8px;display:flex;flex-direction:column;gap:8px}
+.fab{width:48px;height:48px;border-radius:14px;border:1px solid var(--line);background:var(--card);color:var(--ink);display:grid;place-items:center;box-shadow:0 2px 8px rgba(0,0,0,.18)}
+.fab svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.fab.on{background:var(--yel);color:#14201b;border-color:var(--yel)}
+.fab.big{width:60px;height:60px;border-radius:18px;background:var(--acc);color:#fff;border:0}
+.sheet{position:absolute;z-index:500;left:max(8px,env(safe-area-inset-left));right:max(8px,env(safe-area-inset-right));bottom:calc(8px + env(safe-area-inset-bottom));background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:0 4px 18px rgba(0,0,0,.2);padding:10px 12px;max-height:46%;display:flex;flex-direction:column}
+.sum{display:flex;align-items:center;gap:10px}
+.sum .big{font-size:22px;font-weight:700;line-height:1.1}
+.sum .sub{font-size:13px;color:var(--mut)}
+.sum .grow{flex:1}
+.pill{border:1px solid var(--line);background:transparent;border-radius:999px;padding:8px 14px;min-height:44px;font-weight:600}
+.tbl{overflow:auto;margin-top:8px;border-top:1px solid var(--line)}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{padding:6px 4px;border-bottom:1px solid var(--line);text-align:right}
+th{font-size:12px;color:var(--mut);font-weight:600}
+th:first-child,td:first-child{text-align:left}
+.hidden{display:none!important}
+.page{position:fixed;inset:0;z-index:1000;background:var(--bg);display:flex;flex-direction:column}
+.page .body{flex:1;overflow:auto;padding:16px max(16px,env(safe-area-inset-right)) calc(96px + env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
+.wrap{max-width:640px;margin:0 auto}
+.item{display:flex;gap:12px;align-items:center;padding:14px 4px;border-bottom:1px solid var(--line)}
+.item .t{font-weight:700}.item .s{font-size:14px;color:var(--mut)}
+.item .grow{flex:1;cursor:pointer}
+.sw{width:42px;height:42px;border-radius:10px;background:var(--yel);display:grid;place-items:center;flex:none}
+.sw svg{width:26px;height:26px;fill:none;stroke:#14201b;stroke-width:2}
+.del{border:0;background:transparent;color:var(--mut);width:44px;height:44px;border-radius:10px}
+.cta{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(16px + env(safe-area-inset-bottom));border:0;background:var(--acc);color:#fff;font-weight:700;border-radius:999px;padding:14px 22px;min-height:52px;box-shadow:0 4px 14px rgba(224,58,30,.35)}
+label{display:block;font-size:14px;font-weight:600;margin:14px 0 4px}
+input,select,textarea{width:100%;font-size:16px;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+.row2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.empty{color:var(--mut);padding:24px 4px}
+.modal{position:fixed;inset:0;z-index:2000;background:rgba(0,0,0,.45);display:grid;place-items:end center;padding:12px}
+.modal .box{width:100%;max-width:460px;background:var(--card);border-radius:18px;padding:18px;margin-bottom:env(safe-area-inset-bottom)}
+.modal h2{margin:0 0 4px;font-size:20px}
+.modal .acts{display:flex;gap:10px;justify-content:flex-end;margin-top:16px;flex-wrap:wrap}
+.btn{border:0;border-radius:12px;padding:12px 16px;min-height:48px;font-weight:700;background:var(--bar);color:#fff}
+.btn.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
+.btn.red{background:var(--acc)}
+.opt{display:flex;gap:12px;align-items:center;width:100%;text-align:left;border:1px solid var(--line);background:transparent;border-radius:12px;padding:12px;margin-top:8px;min-height:56px}
+.opt small{display:block;color:var(--mut)}
+.toast{position:fixed;z-index:3000;left:50%;transform:translateX(-50%);top:calc(64px + env(safe-area-inset-top));background:#14201b;color:#fff;padding:10px 16px;border-radius:999px;font-size:14px;max-width:90vw}
+.bn{position:relative}
+.bn i{position:absolute;left:-8px;top:-8px;width:16px;height:16px;border-radius:50%;background:var(--acc);border:3px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.35)}
+.bn b{position:absolute;left:10px;top:-24px;font:700 13px "IBM Plex Sans",sans-serif;color:#14201b;background:#fff;padding:0 5px;border-radius:5px;box-shadow:0 0 0 1px rgba(0,0,0,.2);white-space:nowrap}
+.leaflet-container{background:var(--bg);font-family:inherit}
+.scale{position:absolute;z-index:500;left:10px;bottom:auto;top:52px;font-size:12px;color:var(--mut);background:var(--card);padding:2px 8px;border-radius:6px;border:1px solid var(--line)}
+@media (prefers-reduced-motion:no-preference){.sheet{transition:transform .2s}}
+</style>
+</head>
+<body>
+<div id="app">
+  <header class="top">
+    <button class="ib" id="bList" aria-label="Réquisitions"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+    <h1 id="title">Bornage</h1>
+    <button class="ib" id="bEdit" aria-label="Informations"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></button>
+    <button class="ib" id="bGo" aria-label="Aller à des coordonnées"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg></button>
+    <button class="ib" id="bExp" aria-label="Exporter"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 8l5-5 5 5M5 14v6h14v-6"/></svg></button>
+  </header>
+  <main id="map">
+    <div class="note hidden" id="gpsNote"></div>
+    <div class="cross" id="cross"></div>
+    <div class="side">
+      <button class="fab on" id="fTap" aria-label="Poser une borne au toucher" title="Poser au toucher"><svg viewBox="0 0 24 24"><path d="M9 11V5a2 2 0 0 1 4 0v5l4 1a2 2 0 0 1 1.5 2.3L17.5 20H10l-4-5a1.6 1.6 0 0 1 2.4-2z"/></svg></button>
+      <button class="fab" id="fXY" aria-label="Saisir les coordonnées d'une borne" title="Saisir X Y"><svg viewBox="0 0 24 24"><path d="M4 7h7M4 12h7M4 17h7M15 7l5 10M20 7l-5 10"/></svg></button>
+      <button class="fab" id="fSat" aria-label="Satellite ou plan" title="Satellite / plan"><svg viewBox="0 0 24 24"><path d="M3 7l6-3 6 3 6-3v13l-6 3-6-3-6 3z"/><path d="M9 4v13M15 7v13"/></svg></button>
+      <button class="fab" id="fMe" aria-label="Ma position" title="Ma position"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button>
+      <button class="fab" id="fGps" aria-label="Borne au GPS (moyenne de 10 mesures)" title="Borne GPS"><svg viewBox="0 0 24 24"><path d="M12 21s-6-5.5-6-11a6 6 0 0 1 12 0c0 5.5-6 11-6 11z"/><circle cx="12" cy="10" r="2"/></svg></button>
+      <button class="fab" id="fFit" aria-label="Voir toute la parcelle" title="Recentrer"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+      <button class="fab" id="fUndo" aria-label="Annuler la dernière borne" title="Annuler"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
+      <button class="fab big" id="fAdd" aria-label="Poser une borne sous la croix" title="Borne sous la croix"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+    </div>
+    <section class="sheet" id="sheet">
+      <div class="sum">
+        <div class="grow">
+          <div class="big num" id="sArea">0 ha 0 a 0 ca</div>
+          <div class="sub"><span id="sCount">0 borne</span> · <span class="num" id="sM2">0,00 m²</span> · périmètre <span class="num" id="sPer">0,00 m</span></div>
+        </div>
+        <button class="pill" id="bTbl" aria-expanded="false">Bornes</button>
+      </div>
+      <div class="tbl hidden" id="tbl"></div>
+    </section>
+  </main>
+</div>
+
+<section class="page hidden" id="pList">
+  <header class="top"><h1>Réquisitions</h1><button class="ib" id="bListClose" aria-label="Fermer"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+  <div class="body"><div class="wrap" id="list"></div></div>
+  <button class="cta" id="bNew">+ Nouvelle réquisition</button>
+</section>
+
+<section class="page hidden" id="pForm">
+  <header class="top"><h1 id="fTitle">Informations de la réquisition</h1><button class="ib" id="bFormClose" aria-label="Fermer"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+  <div class="body"><form class="wrap" id="form" novalidate>
+    <label for="iNum">N° de réquisition *</label><input id="iNum" required autocomplete="off">
+    <label for="iProp">Propriétaire / requérant</label><input id="iProp" autocomplete="off">
+    <div class="row2"><div><label for="iCom">Commune</label><input id="iCom" autocomplete="off"></div><div><label for="iLieu">Lieu-dit / douar</label><input id="iLieu" autocomplete="off"></div></div>
+    <label for="iSup">Superficie déclarée (m²)</label><input id="iSup" inputmode="decimal" autocomplete="off">
+    <label for="iZone">Zone Lambert</label>
+    <select id="iZone"><option value="26191">Nord Maroc (EPSG:26191)</option><option value="26192">Sud Maroc (EPSG:26192)</option><option value="26194">Sahara Nord (EPSG:26194)</option><option value="26195">Sahara Sud (EPSG:26195)</option></select>
+    <label for="iObs">Observations</label><textarea id="iObs" rows="3"></textarea>
+    <p id="fErr" class="hidden" style="color:var(--acc);font-weight:600">Le n° de réquisition est obligatoire.</p>
+    <button class="cta" type="submit">Enregistrer</button>
+  </form></div>
+</section>
+
+<div class="modal hidden" id="modal"><div class="box" id="mbox"></div></div>
+
+<script src="leaflet.js"></script>
+<script src="proj4.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fr=(n,d=2)=>n.toLocaleString('fr-FR',{minimumFractionDigits:d,maximumFractionDigits:d});
+const KEY='bornage.reqs.v1';
+const ZONES={26191:{nom:'Nord_Maroc',lat0:33.3,k0:0.999625769,x0:500000,y0:300000},26192:{nom:'Sud_Maroc',lat0:29.7,k0:0.999615596,x0:500000,y0:300000},26194:{nom:'Sahara_Nord',lat0:26.1,k0:0.999616304,x0:1200000,y0:400000},26195:{nom:'Sahara_Sud',lat0:22.5,k0:0.999616437,x0:1500000,y0:400000}};
+
+let reqs=[];
+try{reqs=JSON.parse(localStorage.getItem(KEY)||'[]')}catch(e){reqs=[]}
+if(!reqs.length){
+  // Exemple de démonstration
+  reqs=[{id:'exemple',numero:'12345/C',proprietaire:'Exemple de requérant',commune:'Bouskoura',lieuDit:'Douar Lahlaf',sup:2450,zone:'26191',obs:'Réquisition d\'exemple',date:new Date().toISOString(),
+    bornes:[[290950.25,319836.40],[291001.80,319847.15],[291006.35,319804.70],[290980.10,319792.95],[290954.60,319797.30]].map((p,i)=>({n:'B'+(i+1),x:p[0],y:p[1],src:'carte'}))}];
+}
+let cur=reqs[0];
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(reqs))}catch(e){}};
+
+// ---------- Géométrie ----------
+const area=b=>{let a=0;for(let i=0;i<b.length;i++){const p=b[i],q=b[(i+1)%b.length];a+=p.x*q.y-q.x*p.y}return a/2};
+const sides=b=>b.length<2?[]:b.map((p,i)=>{const q=b[(i+1)%b.length];return Math.hypot(q.x-p.x,q.y-p.y)});
+const haaca=m=>{const t=Math.round(m);return `${Math.floor(t/10000)} ha ${Math.floor(t%10000/100)} a ${t%100} ca`};
+
+// ---------- Carte satellite (Web Mercator) + conversions Lambert ----------
+const pdef=z=>{const Z=ZONES[z];return `+proj=lcc +lat_1=${Z.lat0} +lat_0=${Z.lat0} +lon_0=-5.4 +k_0=${Z.k0} +x_0=${Z.x0} +y_0=${Z.y0} +a=6378249.2 +b=6356515 +towgs84=31,146,47,0,0,0,0 +units=m +no_defs`};
+const toLL=(x,y)=>{const [lng,lat]=proj4(pdef(cur.zone),'WGS84',[x,y]);return L.latLng(lat,lng)};
+const toXY=ll=>{const [x,y]=proj4('WGS84',pdef(cur.zone),[ll.lng,ll.lat]);return {x,y}};
+const map=L.map('map',{maxZoom:21,zoomSnap:.5,zoomControl:false,doubleClickZoom:false});
+const sat=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxNativeZoom:19,maxZoom:21,attribution:'Imagerie © Esri, Maxar, Earthstar Geographics'});
+const osm=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxNativeZoom:19,maxZoom:21,attribution:'© OpenStreetMap'});
+sat.addTo(map);let onSat=true;
+L.control.scale({imperial:false,position:'topleft'}).addTo(map);
+const poly=L.polygon([],{color:'#f2c230',weight:3,fillColor:'#f2c230',fillOpacity:.25}).addTo(map);
+const marks=L.layerGroup().addTo(map);
+document.querySelectorAll('.side,.sheet,.note').forEach(el=>{L.DomEvent.disableClickPropagation(el);L.DomEvent.disableScrollPropagation(el)});
+let tapMode=true;
+map.on('click',e=>{if(tapMode){const p=toXY(e.latlng);addBorne(p.x,p.y,'carte')}});
+
+function addBorne(x,y,src,acc){const b={n:'B'+(cur.bornes.length+1),x:+x.toFixed(2),y:+y.toFixed(2),src};if(acc!=null)b.acc=+acc.toFixed(1);cur.bornes.push(b);save();draw()}
+function renumber(){cur.bornes.forEach((b,i)=>b.n='B'+(i+1))}
+
+function draw(){
+  $('title').textContent=cur.numero?'Réq. '+cur.numero:'Réquisition';
+  const b=cur.bornes,ll=b.map(p=>toLL(p.x,p.y));
+  poly.setLatLngs(b.length>=2?ll:[]);
+  marks.clearLayers();
+  b.forEach((p,i)=>{
+    const m=L.marker(ll[i],{draggable:true,icon:L.divIcon({className:'bn',html:`<i></i><b>${esc(p.n)}</b>`,iconSize:[0,0]})}).addTo(marks);
+    m.on('dragend',()=>{const q=toXY(m.getLatLng());p.x=+q.x.toFixed(2);p.y=+q.y.toFixed(2);save();draw()});
+    m.on('click',()=>bornePanel(i));
+  });
+  const a=Math.abs(area(b)),per=sides(b).reduce((s,v)=>s+v,0);
+  $('sArea').textContent=haaca(b.length>=3?a:0);
+  $('sCount').textContent=b.length+(b.length>1?' bornes':' borne');
+  $('sM2').textContent=fr(b.length>=3?a:0)+' m²';
+  $('sPer').textContent=fr(b.length>=3?per:0)+' m';
+  const sd=sides(b);
+  $('tbl').innerHTML=b.length?`<table><thead><tr><th>Borne</th><th>X (m)</th><th>Y (m)</th><th>Côté (m)</th></tr></thead><tbody>${b.map((p,i)=>`<tr><td><b>${esc(p.n)}</b></td><td class="num">${fr(p.x)}</td><td class="num">${fr(p.y)}</td><td class="num">${b.length>=2?esc(p.n)+'→'+esc(b[(i+1)%b.length].n)+' '+fr(sd[i]):''}</td></tr>`).join('')}</tbody></table>`:'<p class="empty">Touchez la carte ou utilisez la croix rouge pour poser la première borne.</p>';
+}
+function fit(){const b=cur.bornes;if(b.length>=2)map.fitBounds(L.latLngBounds(b.map(p=>toLL(p.x,p.y))).pad(.35));else if(b.length===1)map.setView(toLL(b[0].x,b[0].y),19);else if(me)map.setView(me.ll,18);else map.setView([33.57,-7.59],12)}
+
+// ---------- Boutons ----------
+$('fTap').onclick=()=>{tapMode=!tapMode;$('fTap').classList.toggle('on',tapMode);toast(tapMode?'Pose au toucher activée':'Pose au toucher désactivée : utilisez la croix')};
+$('fAdd').onclick=()=>{const c=toXY(map.getCenter());addBorne(c.x,c.y,'carte');toast(cur.bornes.at(-1).n+' posée')};
+$('fUndo').onclick=()=>{if(!cur.bornes.length)return;const n=cur.bornes.pop().n;save();draw();toast(n+' supprimée')};
+$('fFit').onclick=fit;
+$('bTbl').onclick=()=>{const h=$('tbl').classList.toggle('hidden');$('bTbl').setAttribute('aria-expanded',String(!h))};
+$('fXY').onclick=()=>xyDialog('Ajouter une borne par coordonnées','Ajouter',(x,y)=>{addBorne(x,y,'saisie');map.setView(toLL(x,y),Math.max(map.getZoom(),18))});
+$('bGo').onclick=()=>xyDialog('Aller aux coordonnées Lambert','Aller',(x,y)=>map.setView(toLL(x,y),19));
+
+function bornePanel(i){
+  const p=cur.bornes[i];
+  modal(`<h2>${esc(p.n)}</h2><p class="num">X ${fr(p.x)} · Y ${fr(p.y)}</p>${p.acc!=null?`<p>Précision GPS ±${fr(p.acc,1)} m</p>`:''}<p style="color:var(--mut);font-size:14px">Glissez la borne sur la carte pour la déplacer.</p>
+  <div class="acts"><button class="btn ghost" data-a="x">Fermer</button><button class="btn red" data-a="d">Supprimer la borne</button></div>`,a=>{if(a==='d'){cur.bornes.splice(i,1);renumber();save();draw()}});
+}
+function xyDialog(t,ok,cb){
+  const c=toXY(map.getCenter());
+  modal(`<h2>${esc(t)}</h2><div class="row2"><div><label for="dx">X (m)</label><input id="dx" inputmode="decimal" value="${c.x.toFixed(2)}"></div><div><label for="dy">Y (m)</label><input id="dy" inputmode="decimal" value="${c.y.toFixed(2)}"></div></div>
+  <div class="acts"><button class="btn ghost" data-a="x">Annuler</button><button class="btn" data-a="ok">${esc(ok)}</button></div>`,a=>{
+    if(a!=='ok')return;const x=parseFloat($('dx').value.replace(',','.')),y=parseFloat($('dy').value.replace(',','.'));
+    if(isFinite(x)&&isFinite(y))cb(x,y);else return false});
+}
+function modal(html,cb){
+  $('mbox').innerHTML=html;$('modal').classList.remove('hidden');
+  $('mbox').querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>{if(cb&&cb(b.dataset.a)===false)return;$('modal').classList.add('hidden')});
+}
+$('modal').onclick=e=>{if(e.target===$('modal'))$('modal').classList.add('hidden')};
+let tt;function toast(s){let d=$('toast');if(!d){d=document.createElement('div');d.id='toast';d.className='toast';document.body.append(d)}d.textContent=s;d.classList.remove('hidden');clearTimeout(tt);tt=setTimeout(()=>d.classList.add('hidden'),1800)}
+
+// ---------- Liste et formulaire ----------
+function renderList(){
+  $('list').innerHTML=reqs.length?reqs.map(r=>`<div class="item"><div class="sw"><svg viewBox="0 0 24 24"><path d="M5 7l9-3 5 8-6 8-8-4z"/></svg></div><div class="grow" data-o="${esc(r.id)}"><div class="t">Réq. ${esc(r.numero||'(sans n°)')}</div><div class="s">${esc(r.proprietaire||'—')} · ${r.bornes.length} bornes · ${haaca(r.bornes.length>=3?Math.abs(area(r.bornes)):0)}</div></div><button class="del" data-d="${esc(r.id)}" aria-label="Supprimer">✕</button></div>`).join(''):'<p class="empty">Aucune réquisition.</p>';
+  $('list').querySelectorAll('[data-o]').forEach(e=>e.onclick=()=>{cur=reqs.find(r=>r.id===e.dataset.o);$('pList').classList.add('hidden');draw();fit()});
+  $('list').querySelectorAll('[data-d]').forEach(e=>e.onclick=()=>{const r=reqs.find(q=>q.id===e.dataset.d);
+    modal(`<h2>Supprimer la réquisition ${esc(r.numero)} ?</h2><p>Ses ${r.bornes.length} bornes seront effacées.</p><div class="acts"><button class="btn ghost" data-a="x">Annuler</button><button class="btn red" data-a="d">Supprimer</button></div>`,a=>{
+      if(a!=='d')return;reqs=reqs.filter(q=>q!==r);if(!reqs.length)reqs.push(blank());if(cur===r)cur=reqs[0];save();renderList();draw()})});
+}
+const blank=()=>({id:'r'+Date.now().toString(36),numero:'',proprietaire:'',commune:'',lieuDit:'',sup:null,zone:'26191',obs:'',date:new Date().toISOString(),bornes:[]});
+$('bList').onclick=()=>{renderList();$('pList').classList.remove('hidden')};
+$('bListClose').onclick=()=>$('pList').classList.add('hidden');
+let isNew=false;
+$('bNew').onclick=()=>{const r=blank();reqs.unshift(r);cur=r;isNew=true;$('pList').classList.add('hidden');openForm()};
+function openForm(){
+  $('iNum').value=cur.numero;$('iProp').value=cur.proprietaire;$('iCom').value=cur.commune;$('iLieu').value=cur.lieuDit;
+  $('iSup').value=cur.sup??'';$('iZone').value=cur.zone;$('iObs').value=cur.obs;$('fErr').classList.add('hidden');
+  $('pForm').classList.remove('hidden');setTimeout(()=>$('iNum').focus(),50);
+}
+$('bEdit').onclick=()=>{isNew=false;openForm()};
+$('bFormClose').onclick=()=>{$('pForm').classList.add('hidden');if(isNew&&!cur.numero){reqs=reqs.filter(r=>r!==cur);cur=reqs[0]||blank();if(!reqs.length)reqs.push(cur);save()}draw()};
+$('form').onsubmit=e=>{e.preventDefault();
+  if(!$('iNum').value.trim()){$('fErr').classList.remove('hidden');return}
+  Object.assign(cur,{numero:$('iNum').value.trim(),proprietaire:$('iProp').value.trim(),commune:$('iCom').value.trim(),lieuDit:$('iLieu').value.trim(),sup:parseFloat($('iSup').value.replace(',','.'))||null,zone:$('iZone').value,obs:$('iObs').value.trim()});
+  save();$('pForm').classList.add('hidden');draw();if(isNew){fit();toast('Posez maintenant les bornes')}};
+
+// ---------- Export ----------
+const fname=()=>'REQ_'+(cur.numero||cur.id).replace(/[^A-Za-z0-9_-]/g,'_');
+function datText(){return cur.bornes.map(p=>`${p.n} ${p.x.toFixed(2)} ${p.y.toFixed(2)}`).join('\r\n')+'\r\n'}
+const enc=new TextEncoder();
+function prj(){const z=ZONES[cur.zone];return `PROJCS["Merchich_${z.nom}",GEOGCS["GCS_Merchich",DATUM["D_Merchich",SPHEROID["Clarke_1880_IGN",6378249.2,293.4660212936269]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]],PROJECTION["Lambert_Conformal_Conic"],PARAMETER["False_Easting",${z.x0.toFixed(1)}],PARAMETER["False_Northing",${z.y0.toFixed(1)}],PARAMETER["Central_Meridian",-5.4],PARAMETER["Standard_Parallel_1",${z.lat0}],PARAMETER["Scale_Factor",${z.k0}],PARAMETER["Latitude_Of_Origin",${z.lat0}],UNIT["Meter",1.0]]`}
+function shp(type,shapes){ // shapes: tableaux d'anneaux [[x,y],...]
+  const recs=shapes.map(rings=>{
+    if(type===1){const b=new DataView(new ArrayBuffer(20));b.setInt32(0,1,true);b.setFloat64(4,rings[0][0][0],true);b.setFloat64(12,rings[0][0][1],true);return b.buffer}
+    rings=rings.map(r=>{r=r.slice();if(r[0][0]!==r.at(-1)[0]||r[0][1]!==r.at(-1)[1])r.push(r[0]);let a=0;for(let i=0;i<r.length-1;i++)a+=r[i][0]*r[i+1][1]-r[i+1][0]*r[i][1];return a>0?r.reverse():r});
+    const np=rings.reduce((s,r)=>s+r.length,0),b=new DataView(new ArrayBuffer(44+4*rings.length+16*np)),bb=bbox(rings.flat());
+    b.setInt32(0,5,true);bb.forEach((v,i)=>b.setFloat64(4+8*i,v,true));b.setInt32(36,rings.length,true);b.setInt32(40,np,true);
+    let o=44,st=0;rings.forEach(r=>{b.setInt32(o,st,true);o+=4;st+=r.length});
+    rings.flat().forEach(p=>{b.setFloat64(o,p[0],true);b.setFloat64(o+8,p[1],true);o+=16});return b.buffer});
+  const all=bbox(shapes.flat(2));
+  const head=len=>{const h=new DataView(new ArrayBuffer(100));h.setInt32(0,9994);h.setInt32(24,len/2);h.setInt32(28,1000,true);h.setInt32(32,type,true);all.forEach((v,i)=>h.setFloat64(36+8*i,v,true));return new Uint8Array(h.buffer)};
+  const shpLen=100+recs.reduce((s,r)=>s+8+r.byteLength,0),out=new Uint8Array(shpLen),shx=new Uint8Array(100+8*recs.length);
+  out.set(head(shpLen));shx.set(head(shx.length));
+  let o=100;recs.forEach((r,i)=>{const h=new DataView(out.buffer,o,8);h.setInt32(0,i+1);h.setInt32(4,r.byteLength/2);out.set(new Uint8Array(r),o+8);
+    const x=new DataView(shx.buffer,100+8*i,8);x.setInt32(0,o/2);x.setInt32(4,r.byteLength/2);o+=8+r.byteLength});
+  return {shp:out,shx};
+}
+function bbox(pts){let a=[Infinity,Infinity,-Infinity,-Infinity];pts.forEach(p=>{a[0]=Math.min(a[0],p[0]);a[1]=Math.min(a[1],p[1]);a[2]=Math.max(a[2],p[0]);a[3]=Math.max(a[3],p[1])});return a}
+function dbf(fields,rows){
+  const rl=1+fields.reduce((s,f)=>s+f[2],0),hl=32+32*fields.length+1,out=new Uint8Array(hl+rl*rows.length+1),v=new DataView(out.buffer),d=new Date();
+  out[0]=3;out[1]=d.getFullYear()-1900;out[2]=d.getMonth()+1;out[3]=d.getDate();v.setUint32(4,rows.length,true);v.setUint16(8,hl,true);v.setUint16(10,rl,true);
+  fields.forEach((f,i)=>{const o=32+32*i;out.set(enc.encode(f[0]).slice(0,10),o);out[o+11]=f[1].charCodeAt(0);out[o+16]=f[2];out[o+17]=f[3]||0});
+  out[hl-1]=13;let o=hl;
+  rows.forEach(r=>{out[o++]=32;fields.forEach((f,i)=>{let val=r[i],b;
+    if(f[1]==='N'){const s=val==null?'':Number(val).toFixed(f[3]||0);b=enc.encode(s.padStart(f[2]).slice(0,f[2]))}
+    else{let s=String(val??'');b=enc.encode(s);while(b.length>f[2]){s=s.slice(0,-1);b=enc.encode(s)}const p=new Uint8Array(f[2]).fill(32);p.set(b);b=p}
+    out.set(b,o);o+=f[2]})});
+  out[o]=0x1a;return out;
+}
+// ZIP sans compression
+const CRC=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
+const crc32=u=>{let c=0xFFFFFFFF;for(let i=0;i<u.length;i++)c=CRC[(c^u[i])&255]^(c>>>8);return(c^0xFFFFFFFF)>>>0};
+function zip(files){
+  const parts=[],cent=[];let off=0;
+  for(const [name,data] of Object.entries(files)){
+    const n=enc.encode(name),c=crc32(data),h=new DataView(new ArrayBuffer(30));
+    h.setUint32(0,0x04034b50,true);h.setUint16(4,20,true);h.setUint16(6,0x0800,true);h.setUint32(14,c,true);h.setUint32(18,data.length,true);h.setUint32(22,data.length,true);h.setUint16(26,n.length,true);
+    parts.push(new Uint8Array(h.buffer),n,data);
+    const e=new DataView(new ArrayBuffer(46));e.setUint32(0,0x02014b50,true);e.setUint16(4,20,true);e.setUint16(6,20,true);e.setUint16(8,0x0800,true);e.setUint32(16,c,true);e.setUint32(20,data.length,true);e.setUint32(24,data.length,true);e.setUint16(28,n.length,true);e.setUint32(42,off,true);
+    cent.push(new Uint8Array(e.buffer),n);off+=30+n.length+data.length}
+  const cs=cent.reduce((s,a)=>s+a.length,0),end=new DataView(new ArrayBuffer(22)),cnt=Object.keys(files).length;
+  end.setUint32(0,0x06054b50,true);end.setUint16(8,cnt,true);end.setUint16(10,cnt,true);end.setUint32(12,cs,true);end.setUint32(16,off,true);
+  return new Blob([...parts,...cent,new Uint8Array(end.buffer)]);
+}
+function shapefileFiles(){
+  const f=fname(),b=cur.bornes,ring=b.map(p=>[p.x,p.y]),a=Math.abs(area(b)),P=enc.encode(prj()),C=enc.encode('UTF-8');
+  const pg=shp(5,[[ring]]),pt=shp(1,b.map(p=>[[[p.x,p.y]]]));
+  return{[f+'.shp']:pg.shp,[f+'.shx']:pg.shx,[f+'.dbf']:dbf([['NUM_REQ','C',30],['PROPRIET','C',100],['COMMUNE','C',60],['LIEU_DIT','C',60],['SUP_DECL','N',14,2],['SUP_CALC','N',14,2],['NB_BORNES','N',5],['DATE','C',10],['OBS','C',254]],
+      [[cur.numero,cur.proprietaire,cur.commune,cur.lieuDit,cur.sup,a,b.length,cur.date.slice(0,10),cur.obs]]),[f+'.prj']:P,[f+'.cpg']:C,
+    [f+'_bornes.shp']:pt.shp,[f+'_bornes.shx']:pt.shx,[f+'_bornes.dbf']:dbf([['NUM_REQ','C',30],['BORNE','C',10],['X','N',14,2],['Y','N',14,2],['SOURCE','C',15]],b.map(p=>[cur.numero,p.n,p.x,p.y,p.src])),[f+'_bornes.prj']:P,[f+'_bornes.cpg']:C};
+}
+let dl=null;
+async function saveFile(name,data){
+  if(!dl&&window.claude){try{dl=await window.claude.use('downloads')}catch(e){dl=null}}
+  if(!dl){ // hors de Claude : partage iOS (AirDrop, WhatsApp, Fichiers…) ou téléchargement
+    const file=new File([data],name,{type:'application/zip'});
+    try{if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file],title:name});return}}catch(e){if(e.name==='AbortError')return}
+    const a=document.createElement('a');a.href=URL.createObjectURL(file);a.download=name;document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},4000);return}
+  try{await dl.save({filename:name,data});toast('Fichier prêt : '+name)}catch(e){if(e&&e.code!=='declined')toast('Échec de l\'export ('+(e.code||'erreur')+')')}
+}
+$('bExp').onclick=()=>{
+  if(cur.bornes.length<3){toast('Il faut au moins 3 bornes pour fermer le polygone');return}
+  if(!cur.numero){toast('Saisissez d\'abord le n° de réquisition');openForm();return}
+  modal(`<h2>Exporter la réquisition ${esc(cur.numero)}</h2><p style="color:var(--mut);font-size:14px">${cur.bornes.length} bornes · ${haaca(Math.abs(area(cur.bornes)))} · Lambert ${esc(ZONES[cur.zone].nom.replace('_',' '))}</p>
+  <button class="opt" data-a="dat"><b>.dat (Cadastre web)</b><small>Fichier .dat dans un .zip · format provisoire « B1 X Y »</small></button>
+  <button class="opt" data-a="shp"><b>Shapefile</b><small>Polygone + bornes, .shp .shx .dbf .prj dans un .zip</small></button>
+  <button class="opt" data-a="copy"><b>Copier le .dat</b><small>Coller dans un e-mail ou WhatsApp</small></button>
+  <div class="acts"><button class="btn ghost" data-a="x">Fermer</button></div>`,a=>{
+    if(a==='dat')saveFile(fname()+'_dat.zip',zip({[fname()+'.dat']:enc.encode(datText())}));
+    if(a==='shp')saveFile(fname()+'_shapefile.zip',zip(shapefileFiles()));
+    if(a==='copy')navigator.clipboard.writeText(datText()).then(()=>toast('.dat copié'),()=>toast('Copie refusée par le navigateur'));
+  });
+};
+
+// ---------- GPS ----------
+let me=null,meDot=null,meAcc=null,followFirst=true;
+function startGps(){
+  if(!navigator.geolocation){gpsMsg('GPS indisponible sur cet appareil');return}
+  navigator.geolocation.watchPosition(p=>{
+    me={ll:L.latLng(p.coords.latitude,p.coords.longitude),acc:p.coords.accuracy};
+    if(!meDot){meAcc=L.circle(me.ll,{radius:me.acc,color:'#2b7bff',weight:1,fillOpacity:.12,interactive:false}).addTo(map);meDot=L.circleMarker(me.ll,{radius:7,color:'#fff',weight:3,fillColor:'#2b7bff',fillOpacity:1,interactive:false}).addTo(map)}
+    meDot.setLatLng(me.ll);meAcc.setLatLng(me.ll).setRadius(me.acc);
+    gpsMsg('GPS ±'+fr(me.acc,1)+' m');
+    if(followFirst&&!cur.bornes.length){map.setView(me.ll,19);followFirst=false}
+  },e=>gpsMsg(e.code===1?'GPS refusé : autorisez la localisation pour Safari':'GPS : signal introuvable'),{enableHighAccuracy:true,maximumAge:0,timeout:20000});
+}
+function gpsMsg(t){const n=$('gpsNote');n.textContent=t;n.classList.remove('hidden')}
+$('fMe').onclick=()=>{if(me)map.setView(me.ll,Math.max(map.getZoom(),19));else toast('Position GPS pas encore reçue')};
+$('fGps').onclick=()=>{
+  if(!navigator.geolocation){toast('GPS indisponible');return}
+  const pts=[];let fin=false;toast('Mesure GPS : restez immobile…');
+  const id=navigator.geolocation.watchPosition(p=>{pts.push(p.coords);if(pts.length>=10)done()},()=>{},{enableHighAccuracy:true,maximumAge:0});
+  const to=setTimeout(done,30000);
+  function done(){if(fin)return;fin=true;clearTimeout(to);navigator.geolocation.clearWatch(id);
+    if(!pts.length){toast('Aucune position GPS reçue');return}
+    const avg=k=>pts.reduce((s,c)=>s+c[k],0)/pts.length;
+    const q=toXY(L.latLng(avg('latitude'),avg('longitude')));addBorne(q.x,q.y,'gps',avg('accuracy'));
+    toast(cur.bornes.at(-1).n+' posée au GPS (±'+fr(avg('accuracy'),1)+' m, '+pts.length+' mesures)')}
+};
+$('fSat').onclick=()=>{if(onSat){map.removeLayer(sat);osm.addTo(map)}else{map.removeLayer(osm);sat.addTo(map)}onSat=!onSat;$('fSat').classList.toggle('on',!onSat)};
+
+save();draw();fit();startGps();
+setTimeout(()=>map.invalidateSize(),200);
+window.addEventListener('resize',()=>map.invalidateSize());
+}
+</script>
+</body>
+</html>

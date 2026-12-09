@@ -1,0 +1,61 @@
+name: Tests et aperçu
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Tests unitaires + version web
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: bash tool/preparer_plateformes.sh
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos
+      - run: flutter test
+      - name: Build web (vérifie que la version navigateur compile)
+        run: flutter build web --release
+
+  ios:
+    # Dépôt privé : les minutes macOS comptent x10 sur le quota gratuit
+    # (2000 min/mois, soit ~20 passages). Lancé uniquement sur main ou à la main.
+    name: Simulateur iOS (test de bout en bout + build)
+    if: github.event_name != 'pull_request'
+    needs: tests
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: bash tool/preparer_plateformes.sh
+      - run: flutter pub get
+      - name: Démarrer un simulateur iPhone
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];print(next(x['udid'] for k,v in d.items() if 'iOS' in k for x in v if x['name'].startswith('iPhone')))")
+          xcrun simctl boot "$UDID"
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+      - name: Test de bout en bout sur le simulateur iOS
+        run: flutter test integration_test -d "$UDID"
+      - name: Capture d'écran
+        if: always()
+        run: xcrun simctl io "$UDID" screenshot ios.png || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: capture-ios
+          path: ios.png
+      - name: Build iOS (non signé)
+        run: flutter build ios --simulator --debug
